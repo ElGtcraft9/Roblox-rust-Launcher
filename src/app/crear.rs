@@ -311,7 +311,7 @@ fn contar_causas(ctx: &egui::Context) {
 fn causas_frecuentes() -> String {
     let Some(mapa) = CAUSAS.lock().unwrap().take() else { return String::new() };
     let mut v: Vec<_> = mapa.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.sort_by_key(|a| std::cmp::Reverse(a.1));
     v.iter().take(8).map(|(k, n)| format!("{k}×{n}")).collect::<Vec<_>>().join(", ")
 }
 

@@ -253,12 +253,36 @@ pub enum Presencia {
     EnStudio,
 }
 
+/// Dónde está un amigo, tal como lo cuenta su presencia.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lugar {
+    pub place_id: u64,
+    /// Identificador del servidor (JobId). Sin él no se puede entrar a su partida.
+    pub game_id: Option<String>,
+    pub universe_id: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Amigo {
     pub id: u64,
     pub nombre: String,
     pub nombre_visible: String,
     pub presencia: Presencia,
+    pub lugar: Option<Lugar>,
+}
+
+impl Amigo {
+    /// Enlace oficial para entrar al mismo servidor que el amigo. Devuelve
+    /// `None` si no está jugando en un servidor al que se pueda entrar
+    /// (desconectado, en la web o con su partida privada).
+    pub fn uri_unirse(&self) -> Option<String> {
+        let lugar = self.lugar.as_ref()?;
+        let juego = lugar.game_id.as_deref().filter(|j| !j.is_empty())?;
+        Some(format!(
+            "roblox://experiences/start?placeId={}&gameInstanceId={}",
+            lugar.place_id, juego
+        ))
+    }
 }
 
 const CHAT: &str = "https://apis.roblox.com/platform-chat-api/v1";
@@ -474,6 +498,7 @@ impl Sesion {
                     nombre: a["name"].as_str().unwrap_or_default().to_string(),
                     nombre_visible: a["displayName"].as_str().unwrap_or_default().to_string(),
                     presencia: Presencia::Desconectado,
+                    lugar: None,
                 })
             })
             .take(200)
@@ -509,15 +534,29 @@ impl Sesion {
                 .await;
             for p in r.ok().and_then(|v| v["userPresences"].as_array().cloned()).unwrap_or_default() {
                 let Some(id) = p["userId"].as_u64() else { continue };
-                let lugar = p["lastLocation"].as_str().filter(|l| !l.is_empty() && *l != "Website").map(str::to_string);
+                let ultimo_lugar =
+                    p["lastLocation"].as_str().filter(|l| !l.is_empty() && *l != "Website").map(str::to_string);
                 let presencia = match p["userPresenceType"].as_u64() {
                     Some(1) => Presencia::EnLinea,
-                    Some(2) => Presencia::Jugando(lugar),
+                    Some(2) => Presencia::Jugando(ultimo_lugar),
                     Some(3) => Presencia::EnStudio,
                     _ => Presencia::Desconectado,
                 };
+                // Solo hay partida a la que unirse si está jugando y el sitio
+                // y el servidor son públicos.
+                let partida = matches!(presencia, Presencia::Jugando(_))
+                    .then(|| {
+                        let place_id = p["placeId"].as_u64().or_else(|| p["rootPlaceId"].as_u64()).unwrap_or(0);
+                        (place_id != 0).then(|| Lugar {
+                            place_id,
+                            game_id: p["gameId"].as_str().filter(|g| !g.is_empty()).map(str::to_string),
+                            universe_id: p["universeId"].as_u64(),
+                        })
+                    })
+                    .flatten();
                 if let Some(a) = amigos.iter_mut().find(|a| a.id == id) {
                     a.presencia = presencia;
+                    a.lugar = partida;
                 }
             }
         }
@@ -654,6 +693,26 @@ impl Sesion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enlace_para_unirse_a_un_amigo() {
+        let amigo = |game_id: Option<&str>| Amigo {
+            id: 1,
+            nombre: "alguien".into(),
+            nombre_visible: "Alguien".into(),
+            presencia: Presencia::Jugando(None),
+            lugar: Some(Lugar { place_id: 1818, game_id: game_id.map(str::to_string), universe_id: Some(7) }),
+        };
+        assert_eq!(
+            amigo(Some("job-123")).uri_unirse().as_deref(),
+            Some("roblox://experiences/start?placeId=1818&gameInstanceId=job-123")
+        );
+        // Sin servidor conocido no se puede entrar a su partida.
+        assert!(amigo(None).uri_unirse().is_none());
+        let mut fuera = amigo(Some("job-123"));
+        fuera.lugar = None;
+        assert!(fuera.uri_unirse().is_none());
+    }
 
     #[test]
     fn categorias_sin_tipos_repetidos() {

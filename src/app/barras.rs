@@ -141,7 +141,8 @@ impl App {
                 Pestana::Ajustes => vec![("A", "Enter", "Cambiar")],
                 Pestana::Mercado => vec![("A", "Enter", "Abrir")],
                 Pestana::Social => vec![("A", "Enter", "Elegir"), ("Y", "I", "Mensaje")],
-                Pestana::Avatar | Pestana::Perfil => vec![],
+                Pestana::Perfil => vec![("A", "Enter", "Unirse")],
+                Pestana::Avatar => vec![],
                 Pestana::Crear => vec![("A", "Enter", "Abrir")],
             }
         };

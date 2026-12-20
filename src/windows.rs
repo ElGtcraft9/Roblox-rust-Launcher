@@ -37,42 +37,132 @@ fn exe_instalado() -> PathBuf {
     base().join("RustLauncher.exe")
 }
 
-pub fn protocolos_registrados() -> bool {
-    RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Classes\roblox-player\shell\open\command")
+fn clave_comando(proto: &str) -> String {
+    format!(r"Software\Classes\{proto}\shell\open\command")
+}
+
+/// Lo que había antes de registrar el launcher (para devolverlo al desactivar).
+const RESPALDO: &str = r"Software\RustLauncher\RespaldoProtocolos";
+
+fn es_nuestro(hkcu: &RegKey, proto: &str) -> bool {
+    hkcu.open_subkey(clave_comando(proto))
         .and_then(|k| k.get_value::<String, _>(""))
         .is_ok_and(|v| v.contains("RustLauncher"))
+}
+
+pub fn protocolos_registrados() -> bool {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    PROTOCOLOS.iter().all(|p| es_nuestro(&hkcu, p))
+}
+
+/// Guarda una sola vez el manejador anterior de cada protocolo: al desactivar
+/// se restaura, en vez de dejar los enlaces de roblox.com sin dueño.
+fn respaldar(hkcu: &RegKey, proto: &str) {
+    let Ok((copia, _)) = hkcu.create_subkey(format!(r"{RESPALDO}\{proto}")) else { return };
+    if copia.get_value::<String, _>("Comando").is_ok() {
+        return;
+    }
+    if let Ok(clase) = hkcu.open_subkey(format!(r"Software\Classes\{proto}")) {
+        if let Ok(v) = clase.get_value::<String, _>("") {
+            let _ = copia.set_value("Clase", &v);
+        }
+        if let Ok(v) = clase.get_value::<String, _>("URL Protocol") {
+            let _ = copia.set_value("URLProtocol", &v);
+        }
+    }
+    if let Ok(icono) = hkcu.open_subkey(format!(r"Software\Classes\{proto}\DefaultIcon"))
+        && let Ok(v) = icono.get_value::<String, _>("")
+    {
+        let _ = copia.set_value("Icono", &v);
+    }
+    if let Ok(cmd) = hkcu.open_subkey(clave_comando(proto))
+        && let Ok(v) = cmd.get_value::<String, _>("")
+    {
+        let _ = copia.set_value("Comando", &v);
+    }
+}
+
+/// Devuelve el protocolo a su manejador anterior. `false` si no había respaldo.
+fn restaurar(hkcu: &RegKey, proto: &str) -> bool {
+    let Ok(copia) = hkcu.open_subkey(format!(r"{RESPALDO}\{proto}")) else { return false };
+    let valor = |n: &str| copia.get_value::<String, _>(n).ok();
+    if valor("Comando").is_none() {
+        // Antes no había ningún manejador: no queda nada que restaurar.
+        let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{proto}"));
+        let _ = hkcu.delete_subkey_all(format!(r"{RESPALDO}\{proto}"));
+        return true;
+    }
+    if let Ok((clase, _)) = hkcu.create_subkey(format!(r"Software\Classes\{proto}")) {
+        if let Some(v) = valor("Clase") {
+            let _ = clase.set_value("", &v);
+        }
+        let _ = clase.set_value("URL Protocol", &valor("URLProtocol").unwrap_or_default());
+        if let Some(v) = valor("Icono") {
+            if let Ok((icono, _)) = clase.create_subkey("DefaultIcon") {
+                let _ = icono.set_value("", &v);
+            }
+        } else {
+            let _ = clase.delete_subkey_all("DefaultIcon");
+        }
+        if let Some(v) = valor("Comando")
+            && let Ok((cmd, _)) = clase.create_subkey(r"shell\open\command")
+        {
+            let _ = cmd.set_value("", &v);
+        }
+    }
+    let _ = hkcu.delete_subkey_all(format!(r"{RESPALDO}\{proto}"));
+    true
 }
 
 /// Registra (o quita) el launcher como programa para los enlaces de roblox.com.
 pub fn registrar(activar: bool) -> Result<()> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if !activar {
-        if protocolos_registrados() {
-            for proto in PROTOCOLOS {
+        for proto in PROTOCOLOS {
+            // Si Roblox volvió a registrarse por su cuenta, no se toca.
+            if !es_nuestro(&hkcu, proto) {
+                let _ = hkcu.delete_subkey_all(format!(r"{RESPALDO}\{proto}"));
+                continue;
+            }
+            if !restaurar(&hkcu, proto) {
                 let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{proto}"));
             }
         }
+        let _ = hkcu.delete_subkey_all(RESPALDO);
         return Ok(());
     }
 
     // Copia estable del ejecutable, para que el registro no dependa de dónde
-    // se descargó.
+    // se descargó. Se refresca si es más antigua que la que está en marcha
+    // (el launcher se actualiza a sí mismo).
     let destino = exe_instalado();
     std::fs::create_dir_all(base())?;
     let actual = std::env::current_exe()?;
-    if actual.canonicalize().ok() != destino.canonicalize().ok() {
-        // Si la copia instalada está en uso, se renombra antes de sustituirla.
-        if destino.exists() {
-            let viejo = destino.with_extension("old.exe");
-            let _ = std::fs::remove_file(&viejo);
-            let _ = std::fs::rename(&destino, &viejo);
+    if actual.canonicalize().ok() != destino.canonicalize().ok() && !copia_al_dia(&actual, &destino) {
+        let reemplazar = || -> Result<()> {
+            // Si la copia instalada está en uso, se renombra antes de sustituirla.
+            if destino.exists() {
+                let viejo = destino.with_extension("old.exe");
+                let _ = std::fs::remove_file(&viejo);
+                std::fs::rename(&destino, &viejo)?;
+            }
+            std::fs::copy(&actual, &destino)?;
+            Ok(())
+        };
+        if let Err(e) = reemplazar() {
+            // Mientras la copia anterior se pueda usar (p. ej. está abierta),
+            // se registra esa en vez de dejar los enlaces sin manejador.
+            if !destino.exists() {
+                return Err(e).context("no se pudo copiar el launcher");
+            }
         }
-        std::fs::copy(&actual, &destino).context("no se pudo copiar el launcher")?;
     }
 
     let exe = destino.display().to_string();
     for proto in PROTOCOLOS {
+        if !es_nuestro(&hkcu, proto) {
+            respaldar(&hkcu, proto);
+        }
         let (clave, _) = hkcu.create_subkey(format!(r"Software\Classes\{proto}"))?;
         clave.set_value("", &"URL: Roblox Protocol")?;
         clave.set_value("URL Protocol", &"")?;
@@ -82,6 +172,15 @@ pub fn registrar(activar: bool) -> Result<()> {
         cmd.set_value("", &format!("\"{exe}\" \"%1\""))?;
     }
     Ok(())
+}
+
+/// Si la copia registrada es igual de nueva que el ejecutable en marcha.
+fn copia_al_dia(actual: &std::path::Path, destino: &std::path::Path) -> bool {
+    let (Ok(a), Ok(b)) = (std::fs::metadata(actual), std::fs::metadata(destino)) else { return false };
+    match (a.modified(), b.modified()) {
+        (Ok(ma), Ok(mb)) => ma <= mb,
+        _ => a.len() == b.len(),
+    }
 }
 
 /// Última versión comprobada y cuándo. Si es reciente, Jugar no espera a la red.
@@ -150,7 +249,9 @@ pub async fn lanzar(uri: &str, ajustes: &AjustesCliente, progreso: ProgresoFn) -
     std::fs::create_dir_all(&ajustes_dir)?;
     std::fs::write(ajustes_dir.join("ClientAppSettings.json"), flags::json_windows(ajustes))?;
     if let Some(local) = dirs::data_local_dir() {
-        roblox::fijar_limite_fps(&local.join("Roblox").join("GlobalBasicSettings_13.xml"), ajustes.limite_fps)?;
+        // Si el archivo está bloqueado (antivirus, sincronización, otra copia
+        // de Roblox abierta), se juega igual: el límite es opcional.
+        let _ = roblox::fijar_limite_fps(&local.join("Roblox").join("GlobalBasicSettings_13.xml"), ajustes.limite_fps);
     }
 
     let mut cmd = Command::new(dir.join("RobloxPlayerBeta.exe"));

@@ -57,6 +57,18 @@ impl App {
         self.tarea(async move { Msg::ChatAbierto(s.chat_con(id).await.map(|c| (c, nombre)).map_err(texto_error)) });
     }
 
+    /// Entra al mismo servidor que el amigo o, si no se puede (desconectado o
+    /// partida privada), abre su perfil en el navegador.
+    pub(super) fn abrir_amigo(&mut self, ui: &Ui, a: &Amigo) {
+        let nombre = if a.nombre_visible.is_empty() { &a.nombre } else { &a.nombre_visible };
+        match a.uri_unirse() {
+            Some(uri) => self.lanzar(trf("Unirse a {}", &[nombre]), uri),
+            None => {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://www.roblox.com/users/{}/profile", a.id)));
+            }
+        }
+    }
+
     pub(super) fn enviar_borrador(&mut self) {
         let texto = self.borrador.trim().to_string();
         let (Some(s), Some((id, _))) = (self.sesion.clone(), self.chat.clone()) else { return };

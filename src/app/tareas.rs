@@ -21,6 +21,50 @@ impl App {
         });
     }
 
+    /// Juegos de los que partir para recomendar: los jugados desde este
+    /// launcher, el historial de la cuenta y los favoritos (sin repetir).
+    fn semillas(&self) -> Vec<Juego> {
+        let mut v: Vec<Juego> = Vec::new();
+        let mut anadir = |j: &Juego| {
+            if j.universe_id != 0 && !v.iter().any(|x| x.universe_id == j.universe_id) {
+                v.push(j.clone());
+            }
+        };
+        for j in &self.cfg.recientes {
+            anadir(j);
+        }
+        for s in self.inicio.iter().filter(|s| s.titulo == "Seguir jugando") {
+            for j in &s.juegos {
+                anadir(j);
+            }
+        }
+        for j in &self.cfg.favoritos {
+            anadir(j);
+        }
+        v.truncate(4);
+        v
+    }
+
+    /// Pide recomendaciones si cambiaron los juegos de los que parten. Se
+    /// llama al arrancar, al llegar la portada y al jugar algo nuevo.
+    pub(super) fn cargar_recomendados(&mut self) {
+        let semillas = self.semillas();
+        let ids: Vec<u64> = semillas.iter().map(|j| j.universe_id).collect();
+        if ids == self.recomendados_semillas {
+            return;
+        }
+        self.recomendados_semillas = ids;
+        if semillas.is_empty() {
+            self.recomendados = Carga::Listo(Vec::new());
+            return;
+        }
+        self.recomendados = Carga::Cargando;
+        self.recomendados_n += 1;
+        let n = self.recomendados_n;
+        let http = self.http.clone();
+        self.tarea(async move { Msg::Recomendados(n, api::recomendados(&http, &semillas).await.map_err(texto_error)) });
+    }
+
     pub(super) fn comprobar_plataforma(&self) {
         let tx = self.tx.clone();
         self.rt.spawn_blocking(move || {
@@ -112,6 +156,7 @@ impl App {
         let titulo = juego.nombre.clone();
         self.fondo_a(juego.universe_id);
         self.cfg.anotar_reciente(juego);
+        self.cargar_recomendados();
         self.lanzar(titulo, uri);
     }
 
@@ -323,12 +368,15 @@ impl App {
                     config::guardar_inicio(&s);
                     self.inicio = s;
                     self.inicio_estado = Carga::Listo(());
+                    self.cargar_recomendados();
                 }
                 Msg::Inicio(Err(e)) => {
                     if self.inicio.is_empty() {
                         self.inicio_estado = Carga::Error(e);
                     }
                 }
+                Msg::Recomendados(n, r) if n == self.recomendados_n => self.recomendados = Carga::de(r),
+                Msg::Recomendados(..) => {}
                 Msg::Busqueda(n, r) if n == self.busqueda_n => self.busqueda = Carga::de(r),
                 Msg::Busqueda(..) => {}
                 Msg::Detalle(id, r) => {

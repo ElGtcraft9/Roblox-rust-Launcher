@@ -50,6 +50,7 @@ impl App {
             return;
         }
         self.precargado = true;
+        self.cargar_recomendados();
         if matches!(self.mercado, Carga::Nada) {
             self.cargar_mercado();
         }

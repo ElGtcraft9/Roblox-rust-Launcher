@@ -51,11 +51,14 @@ minisign -Vm RustLauncher-linux -P RWT4XCk0ZhR7fDVZ0FmaixOKiHwyUAdqzRWcrm5+Pd9lG
   - **Consola:** pantalla completa, texto grande, mando y teclado en pantalla.
     Al conectar un mando, el launcher pregunta si quieres cambiar a este modo.
 - **Inicio:** el arte del juego enfocado ocupa la pantalla; estantes con
-  *Seguir jugando*, *Favoritos* y las listas de Roblox.
+  *Seguir jugando*, *Favoritos*, *Recomendados* (según lo que juegas) y las
+  listas de Roblox.
 - **Buscar** experiencias, con ficha de cada juego.
 - **Mercado:** catálogo por categorías y búsqueda (la compra se hace en roblox.com).
 - **Social:** buscar personas, enviar solicitudes de amistad y chatear.
-- **Perfil:** tu avatar, tu descripción y tus amigos con su estado.
+- **Perfil:** tu avatar, tu descripción y tus amigos con su estado. Si un
+  amigo está jugando, al pulsarlo entras a su misma partida (también con
+  teclado o mando); si no, se abre su perfil.
 - **Avatar:** ponerte tus trajes y las prendas de tu inventario, y cambiar entre R15 y R6.
 - **Crear:** un editor de lugares de Roblox
   ([rustudio](https://github.com/rippelz/rustudio)) dentro de la misma ventana,

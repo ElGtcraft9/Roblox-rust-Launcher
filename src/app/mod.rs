@@ -49,6 +49,8 @@ use dibujo::*;
 
 pub enum Msg {
     Inicio(Result<Vec<Seccion>, String>),
+    /// Juegos recomendados a partir de lo que ya se juega (y su número de pedido).
+    Recomendados(u64, Result<Vec<Juego>, String>),
     Busqueda(u64, Result<Vec<Juego>, String>),
     Detalle(u64, Result<Detalle, String>),
     Imagen(Img, Option<egui::ColorImage>),
@@ -253,6 +255,11 @@ pub struct App {
     detalles: HashMap<u64, Carga<Detalle>>,
     inicio: Vec<Seccion>,
     inicio_estado: Carga<()>,
+    /// Juegos recomendados según lo que se juega.
+    recomendados: Carga<Vec<Juego>>,
+    /// Semillas de la última recomendación pedida (para no repetir la búsqueda).
+    recomendados_semillas: Vec<u64>,
+    recomendados_n: u64,
 
     // Navegación de Inicio.
     fila: usize,
@@ -326,6 +333,8 @@ pub struct App {
     login_abierto: bool,
     copiado: Option<Instant>,
     amigos: Carga<Vec<Amigo>>,
+    /// Amigo enfocado con el teclado o el mando en Perfil.
+    foco_amigo: usize,
     descripcion: Carga<String>,
 
     teclado: Option<Teclado>,
@@ -380,6 +389,11 @@ impl App {
             }
             cfg.abrir_enlaces_web = Some(activar);
             cfg.guardar();
+        } else if cfg!(windows) && cfg.abrir_enlaces_web == Some(true) {
+            // En Windows, la copia registrada para abrir los enlaces puede ser
+            // de una versión anterior (el launcher se actualiza solo). Solo se
+            // sustituye si hace falta.
+            let _ = plataforma::registrar(true);
         }
 
         crate::perfil::marca("config cargada");
@@ -396,6 +410,9 @@ impl App {
             detalles: HashMap::new(),
             inicio_estado: if inicio.is_empty() { Carga::Cargando } else { Carga::Listo(()) },
             inicio,
+            recomendados: Carga::Nada,
+            recomendados_semillas: Vec::new(),
+            recomendados_n: 0,
             fila: 0,
             cols: HashMap::new(),
             desplaz: HashMap::new(),
@@ -452,6 +469,7 @@ impl App {
             login_abierto: false,
             copiado: None,
             amigos: Carga::Nada,
+            foco_amigo: 0,
             descripcion: Carga::Nada,
             teclado: None,
             mercado_cat: 0,
@@ -529,6 +547,11 @@ impl App {
         }
         if !self.cfg.favoritos.is_empty() {
             v.push(("Favoritos".to_string(), self.cfg.favoritos.clone()));
+        }
+        if let Carga::Listo(r) = &self.recomendados
+            && !r.is_empty()
+        {
+            v.push(("Recomendados".to_string(), r.clone()));
         }
         for s in self.inicio.iter().filter(|s| s.titulo != SEGUIR) {
             v.push((s.titulo.clone(), s.juegos.clone()));
@@ -711,7 +734,7 @@ impl eframe::App for App {
                         Pestana::Buscar => self.pantalla_buscar(ui, vista, &acciones),
                         Pestana::Mercado => self.pantalla_mercado(ui, vista, &acciones),
                         Pestana::Social => self.pantalla_social(ui, vista, &acciones),
-                        Pestana::Perfil => self.pantalla_perfil(ui, vista),
+                        Pestana::Perfil => self.pantalla_perfil(ui, vista, &acciones),
                         Pestana::Avatar => self.pantalla_avatar(ui, vista),
                         Pestana::Ajustes => self.pantalla_ajustes(ui, vista, &acciones),
                         // (al elegirla se abre el editor; este fotograma no dibuja nada)

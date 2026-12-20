@@ -246,7 +246,8 @@ pub async fn lanzar(uri: &str, ajustes: &AjustesCliente, progreso: ProgresoFn) -
     aplicar_ajustes_sober(ajustes)?;
     if let Some(h) = dirs::home_dir() {
         let xml = h.join(".var/app").join(SOBER).join("data/sober/appData/GlobalBasicSettings_13.xml");
-        crate::roblox::fijar_limite_fps(&xml, ajustes.limite_fps)?;
+        // Si el archivo no se puede escribir, se juega igual.
+        let _ = crate::roblox::fijar_limite_fps(&xml, ajustes.limite_fps);
     }
     let mut sober: Vec<String> = ["flatpak", "run"].map(String::from).to_vec();
     sober.extend(variables_efectos(ajustes)?.into_iter().map(|(k, v)| format!("--env={k}={v}")));
@@ -393,10 +394,11 @@ fn rama_capas_sober() -> Result<String> {
     for linea in meta.lines().map(str::trim) {
         if linea.starts_with('[') {
             en_capas = linea == "[Extension org.freedesktop.Platform.VulkanLayer]";
-        } else if en_capas && let Some(v) = linea.strip_prefix("version") {
-            if let Some(v) = v.trim_start().strip_prefix('=') {
-                return Ok(v.trim().split(';').next().unwrap_or("").to_string());
-            }
+        } else if en_capas
+            && let Some(v) = linea.strip_prefix("version")
+            && let Some(v) = v.trim_start().strip_prefix('=')
+        {
+            return Ok(v.trim().split(';').next().unwrap_or("").to_string());
         }
     }
     anyhow::bail!("no se encontró la rama de capas Vulkan del runtime {}", runtime.trim())

@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Juego {
@@ -135,7 +135,14 @@ pub async fn secciones_inicio(c: &reqwest::Client, cookie: Option<&str>) -> Resu
     Ok(out)
 }
 
-pub async fn buscar(c: &reqwest::Client, consulta: &str) -> Result<Vec<Juego>> {
+/// Un juego de la búsqueda junto a quién lo hizo (para recomendar).
+#[derive(Debug, Clone)]
+struct Encontrado {
+    juego: Juego,
+    creador: String,
+}
+
+async fn buscar_encontrados(c: &reqwest::Client, consulta: &str) -> Result<Vec<Encontrado>> {
     let url = reqwest::Url::parse_with_params(
         "https://apis.roblox.com/search-api/omni-search",
         &[("searchQuery", consulta), ("sessionId", &sesion()), ("pageType", "all")],
@@ -148,8 +155,131 @@ pub async fn buscar(c: &reqwest::Client, consulta: &str) -> Result<Vec<Juego>> {
         .filter(|g| g["contentGroupType"] == "Game")
         .flat_map(|g| g["contents"].as_array().cloned().unwrap_or_default())
         .filter(|g| g["isSponsored"] != true)
-        .filter_map(|g| juego_de(&g))
+        .filter_map(|g| {
+            Some(Encontrado {
+                juego: juego_de(&g)?,
+                creador: s(&g["creatorName"]),
+            })
+        })
         .collect())
+}
+
+pub async fn buscar(c: &reqwest::Client, consulta: &str) -> Result<Vec<Juego>> {
+    Ok(buscar_encontrados(c, consulta).await?.into_iter().map(|e| e.juego).collect())
+}
+
+/// Una semilla del recomendador: un juego que ya se juega, con su creador y
+/// su género para medir qué se parece a él.
+#[derive(Debug, Clone)]
+struct Semilla {
+    juego: Juego,
+    creador: String,
+}
+
+/// Candidato acumulado de varias búsquedas.
+#[derive(Debug, Clone)]
+struct Candidato {
+    juego: Juego,
+    creador: String,
+    /// Semillas cuyas búsquedas lo devolvieron.
+    semillas: HashSet<usize>,
+}
+
+/// Palabras que no dicen nada del tipo de juego.
+const VACIAS: &[&str] = &[
+    "game", "games", "roblox", "the", "and", "for", "with", "your", "you", "this", "that", "from", "simulator",
+    "sim", "experience", "official", "new", "update", "edition",
+];
+
+fn palabras(nombre: &str) -> HashSet<String> {
+    nombre
+        .split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|p| p.chars().count() >= 4 && !VACIAS.contains(&p.as_str()))
+        .collect()
+}
+
+fn parecido(a: &str, b: &str) -> u64 {
+    palabras(a).intersection(&palabras(b)).count() as u64
+}
+
+/// Cuanto más alto, mejor: aparece en los resultados de varias semillas,
+/// comparte creador con alguna o repite palabras de su nombre.
+fn puntos(c: &Candidato, semillas: &[Semilla]) -> u64 {
+    let mut p = c.semillas.len() as u64 * 100;
+    for i in &c.semillas {
+        let s = &semillas[*i];
+        if !c.creador.is_empty() && c.creador.eq_ignore_ascii_case(&s.creador) {
+            p += 80;
+        }
+        p += 12 * parecido(&c.juego.nombre, &s.juego.nombre);
+    }
+    p
+}
+
+/// Recomienda juegos a partir de los que ya juegas: busca por el nombre de
+/// cada uno y por su creador (APIs públicas) y ordena lo que aparece en varias
+/// búsquedas o se parece más. Sin semillas no hay nada que recomendar.
+pub async fn recomendados(c: &reqwest::Client, juegos: &[Juego]) -> Result<Vec<Juego>> {
+    const MAX_SEMILLAS: usize = 3;
+    const MAX_CONSULTAS: usize = 6;
+    let mut vistos = HashSet::new();
+    let mut semillas: Vec<Semilla> = juegos
+        .iter()
+        .filter(|j| j.universe_id != 0 && vistos.insert(j.universe_id))
+        .take(MAX_SEMILLAS)
+        .map(|j| Semilla { juego: j.clone(), creador: String::new() })
+        .collect();
+    if semillas.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // Creador de las semillas, todos en una petición (si falla, se busca solo
+    // por el nombre).
+    let ids = semillas.iter().map(|s| s.juego.universe_id.to_string()).collect::<Vec<_>>().join(",");
+    let meta = get_json(c, &format!("https://games.roblox.com/v1/games?universeIds={ids}")).await;
+    for g in meta.ok().as_ref().and_then(|v| v["data"].as_array()).into_iter().flatten() {
+        let Some(id) = g["id"].as_u64() else { continue };
+        if let Some(sem) = semillas.iter_mut().find(|x| x.juego.universe_id == id) {
+            sem.creador = s(&g["creator"]["name"]);
+        }
+    }
+
+    // Nombre y creador de cada semilla; repetidos fuera.
+    let mut consultas: Vec<(usize, String)> = Vec::new();
+    let mut textos = HashSet::new();
+    for (i, s) in semillas.iter().enumerate() {
+        for q in [s.juego.nombre.trim().to_string(), s.creador.clone()] {
+            if !q.is_empty() && textos.insert(q.to_lowercase()) {
+                consultas.push((i, q));
+            }
+        }
+    }
+    consultas.truncate(MAX_CONSULTAS);
+    let resultados = futures_util::future::join_all(consultas.iter().map(|(i, q)| {
+        let (c, i, q) = (c.clone(), *i, q.clone());
+        async move { (i, buscar_encontrados(&c, &q).await) }
+    }))
+    .await;
+
+    let excluir: HashSet<u64> = semillas.iter().map(|s| s.juego.universe_id).collect();
+    let mut mapa: HashMap<u64, Candidato> = HashMap::new();
+    for (i, r) in resultados {
+        for e in r.unwrap_or_default() {
+            if e.juego.universe_id == 0 || excluir.contains(&e.juego.universe_id) {
+                continue;
+            }
+            let c = mapa.entry(e.juego.universe_id).or_insert_with(|| Candidato {
+                juego: e.juego,
+                creador: e.creador,
+                semillas: HashSet::new(),
+            });
+            c.semillas.insert(i);
+        }
+    }
+    let mut lista: Vec<Candidato> = mapa.into_values().collect();
+    lista.sort_by_key(|c| std::cmp::Reverse((puntos(c, &semillas), c.juego.jugando.unwrap_or(0))));
+    Ok(lista.into_iter().take(24).map(|c| c.juego).collect())
 }
 
 pub async fn detalle(c: &reqwest::Client, universe_id: u64) -> Result<Detalle> {
@@ -324,4 +454,41 @@ pub async fn buscar_usuarios(c: &reqwest::Client, consulta: &str) -> Result<Vec<
             })
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn juego(id: u64, nombre: &str) -> Juego {
+        Juego { universe_id: id, place_id: id, nombre: nombre.into(), jugando: Some(1), votos: None }
+    }
+
+    #[test]
+    fn recomienda_lo_mas_parecido() {
+        let semillas = [
+            Semilla { juego: juego(1, "Adopt Me!"), creador: "Uplift Games".into() },
+            Semilla { juego: juego(2, "Brookhaven RP"), creador: "Voldex".into() },
+        ];
+        let candidato = |id, nombre: &str, creador: &str, de: &[usize]| Candidato {
+            juego: juego(id, nombre),
+            creador: creador.into(),
+            semillas: de.iter().copied().collect(),
+        };
+        let repetido = candidato(3, "Adopt a Baby", "Otro", &[0, 1]);
+        let mismo_creador = candidato(4, "Pet Rescue", "Uplift Games", &[0]);
+        let nombre_parecido = candidato(5, "Brookhaven Town", "Nadie", &[1]);
+        let ajeno = candidato(6, "Racing", "Nadie", &[0]);
+        let p = |c: &Candidato| puntos(c, &semillas);
+        assert!(p(&repetido) > p(&mismo_creador));
+        assert!(p(&mismo_creador) > p(&nombre_parecido));
+        assert!(p(&nombre_parecido) > p(&ajeno));
+    }
+
+    #[test]
+    fn las_palabras_vacias_no_cuentan() {
+        assert_eq!(parecido("Adopt Me Simulator", "Adopt Me!"), 1);
+        assert_eq!(parecido("Brookhaven RP", "Brookhaven Town"), 1);
+        assert_eq!(parecido("Pet Simulator", "Racing"), 0);
+    }
 }

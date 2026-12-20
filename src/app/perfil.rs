@@ -5,7 +5,7 @@ use super::*;
 impl App {
     // ---------- Perfil ----------
 
-    pub(super) fn pantalla_perfil(&mut self, ui: &mut Ui, pantalla: Rect) {
+    pub(super) fn pantalla_perfil(&mut self, ui: &mut Ui, pantalla: Rect, acciones: &[Accion]) {
         let p = ui.painter().clone();
         let x0 = pantalla.left() + MARGEN;
         let lado = (pantalla.height() - 240.0).clamp(240.0, 470.0);
@@ -94,26 +94,49 @@ impl App {
             }
         };
 
-        let paso = Vec2::new(124.0, 156.0);
+        let paso = Vec2::new(124.0, 172.0);
         let columnas = ((ancho + 12.0) / paso.x).floor().max(1.0) as usize;
+        // Foco con teclado o mando: flechas para moverse, Enter para entrar a
+        // la partida del amigo (o abrir su perfil).
+        self.foco_amigo = self.foco_amigo.min(amigos.len() - 1);
+        for a in acciones {
+            self.foco_amigo = match a {
+                Accion::Izquierda => self.foco_amigo.saturating_sub(1),
+                Accion::Derecha => (self.foco_amigo + 1).min(amigos.len() - 1),
+                Accion::Arriba => self.foco_amigo.saturating_sub(columnas),
+                Accion::Abajo => (self.foco_amigo + columnas).min(amigos.len() - 1),
+                _ => self.foco_amigo,
+            };
+        }
+        let aceptar = acciones.contains(&Accion::Aceptar);
         let zona = Rect::from_min_max(Pos2::new(xa - 8.0, y - 8.0), Pos2::new(pantalla.right(), pantalla.bottom() - 60.0));
         let mut hijo = ui.new_child(egui::UiBuilder::new().max_rect(zona));
-        let mut abrir = None;
+        let mut abrir = aceptar.then_some(self.foco_amigo);
+        let mut nuevo_foco = None;
+        let movido = raton_movido(ui, self.cfg.modo == Modo::Consola);
         egui::ScrollArea::vertical().id_salt("amigos").show(&mut hijo, |ui| {
             let filas = amigos.len().div_ceil(columnas);
             let (area, _) = ui.allocate_exact_size(Vec2::new(zona.width() - 12.0, filas as f32 * paso.y + 8.0), Sense::hover());
             for (i, a) in amigos.iter().enumerate() {
                 let celda = Rect::from_min_size(
                     area.min + Vec2::new(8.0 + (i % columnas) as f32 * paso.x, 8.0 + (i / columnas) as f32 * paso.y),
-                    Vec2::new(112.0, 148.0),
+                    Vec2::new(112.0, 164.0),
                 );
                 if !ui.is_rect_visible(celda) {
                     continue;
                 }
+                let enfocado = i == self.foco_amigo;
                 let c = Pos2::new(celda.center().x, celda.top() + 44.0);
                 let resp = ui.interact(celda, Id::new(("amigo", a.id)), Sense::click());
+                if resp.hovered() && movido && !enfocado {
+                    nuevo_foco = Some(i);
+                }
+                if enfocado {
+                    ui.painter().rect_stroke(celda.expand(2.0), RADIO + 2, Stroke::new(2.0, FOCO), StrokeKind::Inside);
+                    ui.scroll_to_rect(celda, None);
+                }
                 let pp = ui.painter();
-                pp.circle_filled(c, 42.0, if resp.hovered() { cristal_fuerte() } else { cristal() });
+                pp.circle_filled(c, 42.0, if resp.hovered() || enfocado { cristal_fuerte() } else { cristal() });
                 if let Some(t) = self.imgs.get((TipoImg::Cabeza, a.id)) {
                     egui::Image::from_texture(egui::load::SizedTexture::from_handle(&t))
                         .corner_radius(40)
@@ -135,13 +158,24 @@ impl App {
                 };
                 let g = galley(ui, &estado, medio(13.0), if conectado { EN_LINEA } else { TEXTO_2 }, celda.width(), 1);
                 ui.painter().galley(Pos2::new(celda.center().x - g.size().x / 2.0, celda.top() + 118.0), g, TEXTO_2);
+                // Solo si su servidor es público: entrar a su misma partida.
+                if a.uri_unirse().is_some() {
+                    let etiqueta = Rect::from_center_size(Pos2::new(celda.center().x, celda.top() + 144.0), Vec2::new(76.0, 24.0));
+                    ui.painter().rect_filled(etiqueta, 12, FOCO);
+                    ui.painter().text(etiqueta.center(), Align2::CENTER_CENTER, tr("Unirse"), semi(13.0), TINTA);
+                }
                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    abrir = Some(a.id);
+                    abrir = Some(i);
                 }
             }
         });
-        if let Some(id) = abrir {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(format!("https://www.roblox.com/users/{id}/profile")));
+        if let Some(i) = nuevo_foco {
+            self.foco_amigo = i;
+        }
+        if let Some(i) = abrir
+            && let Some(a) = amigos.get(i).cloned()
+        {
+            self.abrir_amigo(ui, &a);
         }
     }
 }

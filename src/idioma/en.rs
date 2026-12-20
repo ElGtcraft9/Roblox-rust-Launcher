@@ -31,6 +31,7 @@ pub const TABLA: &[(&str, &str)] = &[
     // Inicio
     ("Seguir jugando", "Continue playing"),
     ("Favoritos", "Favorites"),
+    ("Recomendados", "Recommended for you"),
     ("En tendencia", "Trending"),
     ("En ascenso", "Up and coming"),
     ("Lo más jugado ahora", "Most played right now"),
@@ -127,6 +128,8 @@ pub const TABLA: &[(&str, &str)] = &[
     ("En línea", "Online"),
     ("En Studio", "In Studio"),
     ("Desconectado", "Offline"),
+    ("Unirse", "Join"),
+    ("Unirse a {}", "Join {}"),
     // Avatar
     ("Inicia sesión para cambiar tu avatar", "Log in to change your avatar"),
     ("Editor completo en Roblox", "Full editor on Roblox"),

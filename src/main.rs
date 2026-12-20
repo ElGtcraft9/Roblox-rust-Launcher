@@ -1,5 +1,7 @@
 //! RustLauncher: launcher alternativo y rápido para Roblox.
-#![cfg_attr(windows, windows_subsystem = "windows")]
+// En las versiones de publicación no se abre una consola detrás de la ventana.
+// En las de desarrollo sí, para ver los mensajes y los fallos.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod acelerar;
 mod actualizar;
@@ -46,6 +48,8 @@ fn main() -> eframe::Result<()> {
     perfil::iniciar();
     perfil::marca("main");
     let arg = std::env::args().nth(1);
+    #[cfg(windows)]
+    adjuntar_consola(arg.as_deref());
     match arg.as_deref() {
         Some("--desinstalar") => {
             let _ = plataforma::registrar(false);
@@ -117,6 +121,27 @@ fn main() -> eframe::Result<()> {
         opciones,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, handle, red, uri, arranque)))),
     )
+}
+
+/// En Windows, la versión de publicación es una aplicación de ventana (sin
+/// consola). Al llamarla desde cmd o PowerShell con una opción de texto
+/// (--version, --ayuda), se engancha a la consola del proceso padre para que
+/// la salida se vea.
+#[cfg(windows)]
+fn adjuntar_consola(arg: Option<&str>) {
+    if cfg!(debug_assertions) || !matches!(arg, Some("--version" | "-V" | "--ayuda" | "--help" | "-h")) {
+        return;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        #[link_name = "AttachConsole"]
+        fn adjuntar(pid: u32) -> i32;
+    }
+    // ATTACH_PARENT_PROCESS: la consola desde la que se llamó.
+    // SAFETY: engancha la consola del padre; aún no hay otros hilos.
+    unsafe {
+        adjuntar(u32::MAX);
+    }
 }
 
 /// Configuración de wgpu de rustudio. Para pruebas de rendimiento:

@@ -10,7 +10,7 @@ repository = "https://github.com/ElGtcraft9/Roblox-rust-Launcher"
 anyhow = "1.0.104"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
-eframe = { version = "0.36", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11", "links"] }
+eframe = { version = "0.36", default-features = false, features = ["wgpu", "default_fonts", "links"] }
 futures-util = "0.3.34"
 gilrs = "0.11.2"
 image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
@@ -35,6 +35,8 @@ winreg = "0.56.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.191"
+# Wayland/X11 solo existen en Linux; en Windows, eframe usa su backend nativo.
+eframe = { version = "0.36", default-features = false, features = ["wayland", "x11"] }
 
 [profile.release]
 opt-level = 3
