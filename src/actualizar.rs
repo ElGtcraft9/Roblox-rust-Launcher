@@ -15,7 +15,7 @@ use serde_json::Value;
 pub const REPOSITORIO: &str = "ElGtcraft9/Roblox-rust-Launcher";
 
 /// Clave pública de firma (`herramientas/minisign.pub`).
-const CLAVE_PUBLICA: &str = "RWT4XCk0ZhR7fDVZ0FmaixOKiHwyUAdqzRWcrm5+Pd9lGtyogm84s1UT";
+const CLAVE_PUBLICA: &str = "RWTgW9HzSGEr6Foa7j+8TX8YCH82o0R2k40Kxs0GI8et9lWzFBpZns9L";
 
 pub const VERSION_ACTUAL: &str = env!("CARGO_PKG_VERSION");
 

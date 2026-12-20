@@ -38,7 +38,7 @@ pública del proyecto y si nombra esa misma versión y plataforma. La clave
 privada no está en el repositorio. Para comprobar una descarga a mano:
 
 ```sh
-minisign -Vm RustLauncher-linux -P RWT4XCk0ZhR7fDVZ0FmaixOKiHwyUAdqzRWcrm5+Pd9lGtyogm84s1UT
+minisign -Vm RustLauncher-linux -P RWTgW9HzSGEr6Foa7j+8TX8YCH82o0R2k40Kxs0GI8et9lWzFBpZns9L
 ```
 
 ## Qué hace
@@ -149,7 +149,7 @@ Cuenta* si dejas de usar el launcher.
 
 ## Estado
 
-Versión **0.3.0**, en desarrollo.
+Versión **0.4.2**, en desarrollo.
 
 | Parte | Estado |
 |---|---|

@@ -35,7 +35,9 @@ pub(super) struct Taller {
     pub(super) render: Option<eframe::egui_wgpu::RenderState>,
     pub(super) wayland: Option<bool>,
     /// Depuración: fotograma de la secuencia que se está grabando.
+    #[cfg(debug_assertions)]
     secuencia: u32,
+    #[cfg(debug_assertions)]
     secuencia_pedida: bool,
 }
 
